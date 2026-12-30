@@ -167,6 +167,11 @@ Keep `buildSnapshot()` read-only. If Doctrine DBAL reports `ConnectionLost`
 while rebuilding a snapshot, the server retries just that build once on a
 fresh connection. A failed build is never cached.
 
+For diagnostics, override `onConnectionRejected()` to observe failures during
+`context.resolve` or `gateway.addClient`. The hook receives only the phase,
+exception class and exception code after the server closes the connection with
+`1008 / authentication failed`. No request or exception message is passed.
+
 ```php
 namespace Vendor\MyExt\Handler;
 

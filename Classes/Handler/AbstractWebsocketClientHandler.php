@@ -137,14 +137,17 @@ abstract class AbstractWebsocketClientHandler implements RoutableWebsocketClient
      */
     public function handleClient(WebsocketClient $client, Request $request, Response $response): void
     {
+        $phase = 'context.resolve';
         try {
             $context = $this->contextResolver->resolve($request);
+            $phase = 'gateway.addClient';
             $this->gateway()->addClient($client);
         } catch (\Throwable $e) {
-            $this->logger?->info('WS auth rejected: ' . $e->getMessage());
+            $this->logger?->info('WS auth rejected');
             // Close with a meaningful code/reason instead of the default 1000 NORMAL_CLOSURE,
             // so a rejected client can tell an auth failure apart from a normal shutdown.
             $client->close(WebsocketCloseCode::POLICY_VIOLATION, 'authentication failed');
+            $this->onConnectionRejected($phase, $e::class, $e->getCode());
             return;
         }
 
@@ -173,6 +176,15 @@ abstract class AbstractWebsocketClientHandler implements RoutableWebsocketClient
             $this->rescheduleExpiryTimer();
         }
     }
+
+    /**
+     * Expose only diagnostic metadata, never the request or exception message.
+     *
+     * @param 'context.resolve'|'gateway.addClient' $phase
+     * @param class-string<\Throwable> $exceptionClass
+     * @SuppressWarnings("PHPMD.UnusedFormalParameter")
+     */
+    protected function onConnectionRejected(string $phase, string $exceptionClass, int|string $exceptionCode): void {}
 
     /**
      * Hook for inbound client messages. The base handler has no inbound protocol
