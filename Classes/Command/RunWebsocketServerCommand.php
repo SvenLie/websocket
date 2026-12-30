@@ -233,7 +233,16 @@ class RunWebsocketServerCommand extends Command
         async(function () use ($channel, $clientHandler, $dispatch, $subscriber, $io): void {
             try {
                 foreach ($subscriber->subscribe($channel) as $payload) {
-                    $dispatch($clientHandler, $payload);
+                    try {
+                        $dispatch($clientHandler, $payload);
+                    } catch (\Throwable $e) {
+                        $io->error(sprintf(
+                            'Dispatch failed for channel "%s": %s (code %s). Skipping message.',
+                            $channel,
+                            $e::class,
+                            $e->getCode(),
+                        ));
+                    }
                 }
             } catch (\Throwable $e) {
                 $io->error(sprintf('Redis subscription failed for channel "%s": %s', $channel, $e->getMessage()));

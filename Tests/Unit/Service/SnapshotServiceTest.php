@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace SvenLie\Websocket\Tests\Unit\Service;
 
+use Doctrine\DBAL\Driver\AbstractException;
+use Doctrine\DBAL\Exception\ConnectionLost;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Log\LoggerInterface;
 use SvenLie\Websocket\Service\SnapshotService;
 use SvenLie\Websocket\Service\WebsocketRedisService;
 use TYPO3\TestingFramework\Core\Unit\UnitTestCase;
@@ -58,6 +62,66 @@ class SnapshotServiceTest extends UnitTestCase
         // The full (unfiltered) snapshot is cached; expiry filtering happens on read.
         self::assertSame(['entries' => [['id' => 42]]], $stored['payload']);
         self::assertSame(['level:7'], $stored['indexTokens']);
+    }
+
+    #[Test]
+    public function retriesOnlyTheSnapshotBuildAfterLosingTheDatabaseConnection(): void
+    {
+        $snapshot = ['entries' => [['id' => 42]]];
+        $redis = $this->createMock(WebsocketRedisService::class);
+        $redis->method('getBroadcastVersion')->willReturn(5);
+        $redis->expects(self::once())->method('getCachedSnapshot')->willReturn(null);
+        $redis->expects(self::once())->method('storeSnapshot')->with('p', 'k', 5, $snapshot, ['level:7']);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('warning');
+
+        $attempts = 0;
+        $build = static function () use (&$attempts, $snapshot): array {
+            if (++$attempts === 1) {
+                throw self::connectionLost();
+            }
+            return $snapshot;
+        };
+
+        $result = (new SnapshotService($redis, $logger))->getSnapshot('p', 'k', $build, ['level:7']);
+
+        self::assertSame(2, $attempts);
+        self::assertSame($snapshot, $result);
+    }
+
+    /**
+     * @return iterable<string, array{\Exception, int}>
+     */
+    public static function buildFailures(): iterable
+    {
+        yield 'persistent disconnect' => [self::connectionLost(), 2];
+        yield 'unrelated error with the same code' => [new \RuntimeException('Build failed', 4031), 1];
+    }
+
+    #[Test]
+    #[DataProvider('buildFailures')]
+    public function propagatesBuildFailuresWithoutCaching(\Exception $failure, int $expectedAttempts): void
+    {
+        $redis = $this->createMock(WebsocketRedisService::class);
+        $redis->method('getCachedSnapshot')->willReturn(null);
+        $redis->expects(self::never())->method('storeSnapshot');
+        $attempts = 0;
+        $build = static function () use (&$attempts, $failure): array {
+            ++$attempts;
+            throw $failure;
+        };
+
+        $this->expectExceptionObject($failure);
+        try {
+            (new SnapshotService($redis))->getSnapshot('p', 'k', $build);
+        } finally {
+            self::assertSame($expectedAttempts, $attempts);
+        }
+    }
+
+    private static function connectionLost(): ConnectionLost
+    {
+        return new ConnectionLost(new class ('Idle timeout', 'HY000', 4031) extends AbstractException {}, null);
     }
 
     #[Test]

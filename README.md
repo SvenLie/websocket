@@ -163,6 +163,10 @@ data a connected client should see). Any class implementing
 `RoutableWebsocketClientHandlerInterface` is auto-tagged and picked up — no
 manual service config required.
 
+Keep `buildSnapshot()` read-only. If Doctrine DBAL reports `ConnectionLost`
+while rebuilding a snapshot, the server retries just that build once on a
+fresh connection. A failed build is never cached.
+
 ```php
 namespace Vendor\MyExt\Handler;
 
@@ -229,6 +233,11 @@ vendor/bin/typo3 websocketServer:run --port=8080 --interval=30
 
 Put a TLS-terminating reverse proxy (nginx/Traefik) in front and forward
 `/ws/*` to this port for `wss://`.
+
+If a broadcast or unicast handler throws, the server logs the channel,
+exception type and code, then continues with the next message on the same
+subscription. It does not replay the entire message, since some clients may
+already have received the update.
 
 ---
 
