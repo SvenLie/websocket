@@ -83,6 +83,11 @@ The server must know *who* is connecting. Bind
 implementation that turns an incoming request into an `AudienceContext`
 (user id, targetable domain attributes, frontend user group ids).
 
+Keep `resolve()` safe to repeat. If Doctrine DBAL reports `ConnectionLost`,
+the handler calls `resolve()` once more with the same request. DBAL reconnects
+on the next database access. The retry never repeats gateway registration or
+snapshot delivery.
+
 ### Option A — standard fe_users authentication (recommended)
 
 Extend `AbstractSessionAudienceContextResolver`. It performs the plain TYPO3
@@ -167,10 +172,15 @@ Keep `buildSnapshot()` read-only. If Doctrine DBAL reports `ConnectionLost`
 while rebuilding a snapshot, the server retries just that build once on a
 fresh connection. A failed build is never cached.
 
-For diagnostics, override `onConnectionRejected()` to observe failures during
-`context.resolve` or `gateway.addClient`. The hook receives only the phase,
-exception class and exception code after the server closes the connection with
-`1008 / authentication failed`. No request or exception message is passed.
+During `context.resolve` or `gateway.addClient`, a terminal DBAL exception
+closes the connection with `1011 / internal server error` so clients can
+reconnect. Other rejections, including invalid sessions, still use
+`1008 / authentication failed`.
+
+For diagnostics, override `onConnectionRejected()`. After closing the
+connection, the handler passes only the phase, final exception class and
+exception code, never the request or exception message. A successful retry
+does not trigger this hook.
 
 ```php
 namespace Vendor\MyExt\Handler;

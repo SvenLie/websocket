@@ -18,8 +18,9 @@ use SvenLie\Websocket\Domain\Audience\AudienceContext;
 interface AudienceContextResolverInterface
 {
     /**
-     * @throws \Throwable when the client cannot be authenticated/resolved; the
-     *                    handler rejects the connection in that case.
+     * Resolution must be safe to repeat: the handler retries once on DBAL ConnectionLost.
+     *
+     * @throws \Throwable when the client cannot be authenticated or resolved.
      */
     public function resolve(Request $request): AudienceContext;
 }

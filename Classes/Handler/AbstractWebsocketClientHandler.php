@@ -10,6 +10,8 @@ use Amp\Websocket\Server\WebsocketClientGateway;
 use Amp\Websocket\Server\WebsocketGateway;
 use Amp\Websocket\WebsocketClient;
 use Amp\Websocket\WebsocketCloseCode;
+use Doctrine\DBAL\Exception as DBALException;
+use Doctrine\DBAL\Exception\ConnectionLost;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 use Revolt\EventLoop;
@@ -139,14 +141,17 @@ abstract class AbstractWebsocketClientHandler implements RoutableWebsocketClient
     {
         $phase = 'context.resolve';
         try {
-            $context = $this->contextResolver->resolve($request);
+            $context = $this->resolveContext($request);
             $phase = 'gateway.addClient';
             $this->gateway()->addClient($client);
         } catch (\Throwable $e) {
-            $this->logger?->info('WS auth rejected');
-            // Close with a meaningful code/reason instead of the default 1000 NORMAL_CLOSURE,
-            // so a rejected client can tell an auth failure apart from a normal shutdown.
-            $client->close(WebsocketCloseCode::POLICY_VIOLATION, 'authentication failed');
+            if ($e instanceof DBALException) {
+                $this->logger?->error('WS connection failed due to a database error');
+                $client->close(WebsocketCloseCode::UNEXPECTED_SERVER_ERROR, 'internal server error');
+            } else {
+                $this->logger?->info('WS auth rejected');
+                $client->close(WebsocketCloseCode::POLICY_VIOLATION, 'authentication failed');
+            }
             $this->onConnectionRejected($phase, $e::class, $e->getCode());
             return;
         }
@@ -213,6 +218,20 @@ abstract class AbstractWebsocketClientHandler implements RoutableWebsocketClient
     protected function gateway(): WebsocketGateway
     {
         return $this->gateway ??= new WebsocketClientGateway();
+    }
+
+    private function resolveContext(Request $request): AudienceContext
+    {
+        try {
+            return $this->contextResolver->resolve($request);
+        } catch (ConnectionLost $e) {
+            // DBAL discarded the stale connection, so the next lookup reconnects.
+            $this->logger?->warning(sprintf(
+                'Database connection lost while resolving WebSocket context (code %s). Retrying once.',
+                $e->getCode(),
+            ));
+            return $this->contextResolver->resolve($request);
+        }
     }
 
     private function hash(array $snapshot): string
